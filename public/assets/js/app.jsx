@@ -347,7 +347,7 @@ const Portal = ({ user, onLogout }) => {
         }
       } else {
         if (kind === 'civilian' && !item) {
-          const dup = civilians.find((c) => c.sonyId === d.sonyId);
+          const dup = civilians.find((c) => String(c.sonyId) === String(d.sonyId));
           if (dup) { ui.toast(`ID ${d.sonyId} is already registered to ${dup.name}`, 'error'); return; }
         }
         if (item) {
@@ -548,7 +548,7 @@ const WantedPage = ({ wanted, isCmd, openModal, remove }) => (
 /* ---------------- Civilians ---------------- */
 const CiviliansPage = ({ civilians, isCmd, openModal, remove }) => {
   const [q, setQ] = useState('');
-  const list = civilians.filter((c) => !q || (c.name || '').toLowerCase().includes(q.toLowerCase()) || (c.sonyId || '').includes(q));
+  const list = civilians.filter((c) => !q || (c.name || '').toLowerCase().includes(q.toLowerCase()) || String(c.sonyId || '').includes(q) || String(c.discordId || '').includes(q));
   return (
     <>
       <PageHead title="Civilian Database" action={<button className="btn btn-outline btn-sm" onClick={() => openModal('civilian')}><i className="fa-solid fa-plus" /> Register</button>} />
@@ -560,10 +560,15 @@ const CiviliansPage = ({ civilians, isCmd, openModal, remove }) => {
               <Avatar name={c.name} />
               <div className="info">
                 <div className="nm" dir="auto">{c.name}</div>
-                <div className="sb dim">ID: {c.sonyId}</div>
+                <div className="sb dim">ID: {c.sonyId}{c.source === 'bot' && [c.gender, c.birth, c.job, c.place].filter(Boolean).length > 0 && <> · {[c.gender, c.birth, c.job, c.place].filter(Boolean).join(' · ')}</>}</div>
+                {c.source === 'bot' && c.discordId && <div className="sb dim mono" style={{ fontSize: '.66rem' }}>DISCORD: {c.discordId}</div>}
               </div>
-              <button className="icon-btn" onClick={() => openModal('civilian', c)}><i className="fa-solid fa-pen" /></button>
-              {isCmd && <button className="icon-btn red" onClick={() => remove('civilians', c.id, c.name)}><i className="fa-solid fa-trash" /></button>}
+              {c.source === 'bot'
+                ? <span className="mono dim" style={{ fontSize: '.62rem', letterSpacing: '.12em' }}><i className="fa-solid fa-link" /> SYNCED</span>
+                : <>
+                    <button className="icon-btn" onClick={() => openModal('civilian', c)}><i className="fa-solid fa-pen" /></button>
+                    {isCmd && <button className="icon-btn red" onClick={() => remove('civilians', c.id, c.name)}><i className="fa-solid fa-trash" /></button>}
+                  </>}
             </div>
           ))}
       </div>
