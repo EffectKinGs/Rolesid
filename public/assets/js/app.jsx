@@ -160,6 +160,10 @@ const App = () => {
     let session = null;
     if (em === C.ADMIN.email.toLowerCase() && pw === C.ADMIN.password) {
       session = { id: em, name: C.ADMIN.name, rank: C.ADMIN.rank, access: 'command', photo: '' };
+    } else if (em === C.MOJ.email.toLowerCase()) {
+      if ((await hashPw(pw)) === C.MOJ.passHash) {
+        session = { id: em, name: C.MOJ.name, rank: C.MOJ.rank, access: 'command', role: 'justice', photo: '' };
+      }
     } else {
       try {
         let rec = await window.DB.get(col('users'), em);
@@ -285,6 +289,8 @@ const NAV = [
   { k: 'civilians', icon: 'fa-fingerprint', label: 'Civilians' },
   { k: 'network', icon: 'fa-diagram-project', label: 'Network' },
   { k: 'ops', icon: 'fa-map-location-dot', label: 'Ops' },
+  { k: 'tasks', icon: 'fa-scale-balanced', label: 'Tasks' },
+  { k: 'taskreport', icon: 'fa-clipboard-check', label: 'Report', cmd: true },
   { k: 'staff', icon: 'fa-user-gear', label: 'Staff' },
   { k: 'crypto', icon: 'fa-lock', label: 'Crypto' },
   { k: 'logs', icon: 'fa-terminal', label: 'Logs' }
@@ -302,11 +308,14 @@ const Portal = ({ user, onLogout }) => {
   const nodes = useCol('nodes');
   const links = useCol('links');
   const users = useCol('users');
+  const tasks = useCol('tasks');
   const [tab, setTab] = useState('dashboard');
   const [modal, setModal] = useState(null); // { kind, item }
   const logs = useCol('logs');
   const clock = useClock();
   const isCmd = user.access === 'command' || C.COMMAND_RANKS.includes(user.rank);
+  const isMoJ = user.role === 'justice';
+  const navItems = NAV.filter((n) => !n.cmd || isCmd);
 
   const log = useCallback((action, who) => {
     window.DB.add(col('logs'), { user: who || user.name, action, createdAt: window.DB.now() }).catch(() => {});
@@ -332,7 +341,7 @@ const Portal = ({ user, onLogout }) => {
       if (kind === 'staff') {
         const id = (item?.id || d.id || '').trim().toLowerCase();
         if (!id.endsWith(C.EMAIL_DOMAIN)) { ui.toast(`Email must end with ${C.EMAIL_DOMAIN}`, 'error'); return; }
-        if (!item && (users.find((u) => (u.id || '').toLowerCase() === id) || id === C.ADMIN.email.toLowerCase())) {
+        if (!item && (users.find((u) => (u.id || '').toLowerCase() === id) || id === C.ADMIN.email.toLowerCase() || id === C.MOJ.email.toLowerCase())) {
           ui.toast('This email is already enrolled', 'error'); return;
         }
         const pw = d.password; delete d.password;
@@ -364,7 +373,7 @@ const Portal = ({ user, onLogout }) => {
   };
 
   const current = NAV.find((n) => n.k === tab);
-  const pageProps = { user, isCmd, openModal, remove, log };
+  const pageProps = { user, isCmd, isMoJ, openModal, remove, log };
 
   return (
     <div className="app fade-in">
@@ -374,7 +383,7 @@ const Portal = ({ user, onLogout }) => {
           <div className="rail-brand"><b>{C.BRAND}</b><small>{C.BRAND_FULL.split(' ').slice(0, 2).join(' ')}</small></div>
         </div>
         <nav className="rail-nav">
-          {NAV.map((n) => (
+          {navItems.map((n) => (
             <button key={n.k} className={`nav-item ${tab === n.k ? 'active' : ''}`} onClick={() => setTab(n.k)}>
               <i className={`fa-solid ${n.icon}`} /><span>{n.label}</span>
             </button>
@@ -407,6 +416,8 @@ const Portal = ({ user, onLogout }) => {
             {tab === 'civilians' && <CiviliansPage {...pageProps} civilians={civilians} />}
             {tab === 'network' && <NetworkPage {...pageProps} nodes={nodes} links={links} />}
             {tab === 'ops' && <OpsPage {...pageProps} duty={duty} markers={markers} />}
+            {tab === 'tasks' && <TasksPage {...pageProps} tasks={tasks} />}
+            {tab === 'taskreport' && isCmd && <TaskReportPage tasks={tasks} />}
             {tab === 'staff' && <StaffPage {...pageProps} users={users} />}
             {tab === 'crypto' && <CryptoPage />}
             {tab === 'logs' && <LogsPage logs={logs} />}
@@ -965,6 +976,16 @@ const StaffPage = ({ users, isCmd, openModal, remove }) => (
             <span className="badge b-cyan">COMMAND</span>
           </div>
         </div>
+        <div className="card accent" style={{ '--c': 'var(--violet)' }}>
+          <div className="person">
+            <div className="avatar" style={{ width: 42, height: 42 }}><i className="fa-solid fa-scale-balanced" /></div>
+            <div className="info">
+              <div className="nm">{C.MOJ.name}</div>
+              <div className="sb">{C.MOJ.rank}</div>
+            </div>
+            <span className="badge b-violet">JUSTICE</span>
+          </div>
+        </div>
         <div className="card row-sep">
           {users.length === 0 ? <Empty icon="fa-users" text="No agents enrolled" /> :
             users.map((u) => (
@@ -1053,6 +1074,410 @@ const LogsPage = ({ logs }) => {
           rows.map((l) => (
             <div key={l.id} className="log"><span className="t">[{tsMs(l.createdAt) ? new Date(tsMs(l.createdAt)).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '…'}]</span> <b>{l.user}</b> — {l.action}</div>
           ))}
+      </div>
+    </>
+  );
+};
+
+
+const fmtDate = (ms) => (ms ? new Date(ms).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
+const money = (n) => '$' + Number(n || 0).toLocaleString('en-US');
+const timeLeft = (ms) => {
+  if (ms <= 0) return 'Ended';
+  const m = Math.floor(ms / 60000), h = Math.floor(m / 60), d = Math.floor(h / 24);
+  if (d >= 1) return `${d}d ${h % 24}h left`;
+  if (h >= 1) return `${h}h ${m % 60}m left`;
+  return `${Math.max(m, 1)}m left`;
+};
+const taskState = (t, now) => (t.status === 'open' && (t.endsAt || 0) <= now ? 'expired' : t.status);
+const STATE_BADGE = {
+  open: ['b-violet', 'OPEN'],
+  submitted: ['b-amber', 'UNDER REVIEW'],
+  approved: ['b-closed', 'APPROVED'],
+  rejected: ['b-open', 'REJECTED'],
+  expired: ['b-grey', 'EXPIRED']
+};
+const useNow = () => {
+  const [n, setN] = useState(Date.now());
+  useEffect(() => { const i = setInterval(() => setN(Date.now()), 30000); return () => clearInterval(i); }, []);
+  return n;
+};
+
+const readAuthFile = async (file) => {
+  if (file.type === 'application/pdf') {
+    if (file.size > 1000000) throw new Error('PDF must be under 1 MB');
+    const data = await new Promise((res, rej) => {
+      const fr = new FileReader();
+      fr.onerror = () => rej(new Error('Could not read file'));
+      fr.onload = () => res(fr.result);
+      fr.readAsDataURL(file);
+    });
+    return { data, kind: 'pdf', name: file.name };
+  }
+  if (file.type.startsWith('image/')) {
+    let data = await fileToDataURL(file, 1400);
+    if (data.length > 1300000) data = await fileToDataURL(file, 900);
+    return { data, kind: 'image', name: file.name };
+  }
+  throw new Error('Upload a PDF or an image');
+};
+
+const AuthViewer = ({ task, onClose }) => {
+  const [file, setFile] = useState(null);
+  const [url, setUrl] = useState('');
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    let dead = false, made = '';
+    window.DB.get(col('taskfiles'), task.id).then(async (f) => {
+      if (dead) return;
+      if (!f) { setErr('Document not found'); return; }
+      setFile(f);
+      if (f.kind === 'pdf') {
+        const blob = await (await fetch(f.data)).blob();
+        made = URL.createObjectURL(blob);
+        if (dead) URL.revokeObjectURL(made); else setUrl(made);
+      } else setUrl(f.data);
+    }).catch((e) => setErr(e.message));
+    return () => { dead = true; if (made) URL.revokeObjectURL(made); };
+  }, [task.id]);
+  return (
+    <div className="modal-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="modal" style={{ maxWidth: 760 }}>
+        <div className="modal-head"><h3>Official Authorization</h3><button className="icon-btn" onClick={onClose}><i className="fa-solid fa-xmark" /></button></div>
+        <div className="modal-body" style={{ alignItems: 'stretch' }}>
+          {err && <div className="alert"><i className="fa-solid fa-triangle-exclamation" />{err}</div>}
+          {!err && !url && <Empty icon="fa-circle-notch spin" text="Loading document…" />}
+          {url && file.kind === 'pdf' && <iframe title="authorization" src={url} style={{ width: '100%', height: '65vh', border: 0, borderRadius: 10, background: '#fff' }} />}
+          {url && file.kind === 'image' && <img src={url} alt="authorization" style={{ width: '100%', borderRadius: 10 }} />}
+        </div>
+        <div className="modal-foot">
+          {url && <a className="btn btn-outline" href={url} target="_blank" rel="noreferrer"><i className="fa-solid fa-arrow-up-right-from-square" /> Open</a>}
+          <button className="btn btn-outline" onClick={onClose}>Close</button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const TaskCreateModal = ({ user, onClose, log }) => {
+  const ui = useContext(UI);
+  const [f, setF] = useState({ title: '', details: '', reward: '', dur: '', unit: 'days' });
+  const [auth, setAuth] = useState(null);
+  const [reading, setReading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (e) => setF((p) => ({ ...p, [k]: e.target.value }));
+  const hours = Number(f.dur) * (f.unit === 'days' ? 24 : 1);
+  const preview = hours > 0 ? Date.now() + hours * 3600000 : 0;
+
+  const pick = async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    setReading(true);
+    try { setAuth(await readAuthFile(file)); }
+    catch (x) { setAuth(null); ui.toast(x.message, 'error'); }
+    setReading(false);
+  };
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!auth) { ui.toast('The official authorization document is required', 'error'); return; }
+    if (!(hours > 0) || !(Number(f.reward) >= 0)) { ui.toast('Check the reward and duration', 'error'); return; }
+    setBusy(true);
+    let id = null;
+    try {
+      id = await window.DB.add(col('tasks'), {
+        title: f.title.trim(), details: f.details.trim(), reward: Number(f.reward),
+        duration: Number(f.dur), durationUnit: f.unit, endsAt: Date.now() + hours * 3600000,
+        status: 'open', authName: auth.name, authKind: auth.kind,
+        author: user.name, createdAt: window.DB.now()
+      });
+      await window.DB.set(col('taskfiles'), id, { kind: auth.kind, name: auth.name, data: auth.data });
+      log(`Task issued — ${f.title.trim()}`);
+      ui.toast('Task published', 'ok');
+      onClose();
+    } catch (x) {
+      if (id) window.DB.remove(col('tasks'), id).catch(() => {});
+      ui.toast('Error: ' + x.message, 'error');
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="modal">
+        <div className="modal-head"><h3>New Task</h3><button className="icon-btn" onClick={onClose}><i className="fa-solid fa-xmark" /></button></div>
+        <form onSubmit={submit}>
+          <div className="modal-body">
+            <Field label="Official Authorization (PDF or image)">
+              <label className="btn btn-outline btn-block" style={{ cursor: 'pointer', borderStyle: 'dashed', borderColor: auth ? 'rgba(74,222,128,.5)' : undefined }}>
+                {reading ? <i className="fa-solid fa-circle-notch spin" /> : <i className={`fa-solid ${auth ? 'fa-file-circle-check' : 'fa-file-arrow-up'}`} />}
+                <span dir="auto" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{auth ? auth.name : 'Attach document'}</span>
+                <input type="file" accept="application/pdf,image/*" hidden onChange={pick} />
+              </label>
+            </Field>
+            <Field label="Task Title"><input className="input" dir="auto" value={f.title} onChange={set('title')} placeholder="Task title…" required /></Field>
+            <Field label="Details"><textarea className="input" dir="auto" style={{ height: 90 }} value={f.details} onChange={set('details')} placeholder="What needs to be done…" required /></Field>
+            <Field label="Reward">
+              <input className="input" type="number" min="0" step="any" inputMode="decimal" value={f.reward} onChange={set('reward')} placeholder="Reward amount…" required />
+            </Field>
+            <Field label="Duration">
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input className="input" type="number" min="1" step="any" inputMode="decimal" value={f.dur} onChange={set('dur')} placeholder="Time to complete…" required />
+                <select className="input" style={{ maxWidth: 120 }} value={f.unit} onChange={set('unit')}>
+                  <option value="hours">Hours</option>
+                  <option value="days">Days</option>
+                </select>
+              </div>
+            </Field>
+            {preview > 0 && <div className="mono dim" style={{ fontSize: '.68rem', letterSpacing: '.08em' }}>ENDS: {fmtDate(preview)}</div>}
+          </div>
+          <div className="modal-foot">
+            <button type="submit" className="btn btn-primary" disabled={busy || reading || !auth}>
+              {busy ? <i className="fa-solid fa-circle-notch spin" /> : <i className="fa-solid fa-paper-plane" />} Publish Task
+            </button>
+            <button type="button" className="btn btn-outline" onClick={onClose}>Cancel</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};
+
+const TasksPage = ({ user, isCmd, isMoJ, tasks, log }) => {
+  const ui = useContext(UI);
+  const now = useNow();
+  const [f, setF] = useState('All');
+  const [modal, setModal] = useState(null);
+  const [note, setNote] = useState('');
+  const closeModal = () => { setModal(null); setNote(''); };
+
+  const filters = [['All', 'All'], ['open', 'Open'], ['submitted', 'Pending'], ['approved', 'Approved'], ['rejected', 'Rejected'], ['expired', 'Expired']];
+  const list = sortNew(tasks).filter((t) => f === 'All' || taskState(t, now) === f);
+
+  const patch = async (t, data, toast, action) => {
+    try {
+      await window.DB.update(col('tasks'), t.id, data);
+      ui.toast(toast, 'ok');
+      log(`${action} — ${t.title}`);
+      closeModal();
+    } catch (e) { ui.toast(e.message, 'error'); }
+  };
+  const finish = (t) => patch(t, {
+    status: 'submitted', completedBy: user.name, completedByRank: user.rank, completedById: user.id,
+    completedAt: Date.now(), attempts: (t.attempts || 0) + 1, reviewNote: '', reviewedBy: '', reviewedAt: 0
+  }, 'Task submitted to the Ministry of Justice', 'Task submitted');
+  const review = (t, approved) => patch(t, {
+    status: approved ? 'approved' : 'rejected', reviewedBy: user.name, reviewedAt: Date.now(), reviewNote: note.trim()
+  }, approved ? 'Task approved' : 'Task rejected', approved ? 'Task approved' : 'Task rejected');
+  const pay = async (t) => {
+    if (!(await ui.confirm(`Mark the ${money(t.reward)} reward as delivered to ${t.completedBy}?`))) return;
+    patch(t, { rewardPaid: true, rewardPaidAt: Date.now(), rewardPaidBy: user.name }, 'Reward delivered', 'Reward delivered');
+  };
+  const del = async (t) => {
+    if (!(await ui.confirm(`Permanently delete "${t.title}"?`))) return;
+    try {
+      await window.DB.remove(col('tasks'), t.id);
+      await window.DB.remove(col('taskfiles'), t.id).catch(() => {});
+      ui.toast('Task deleted', 'ok'); log(`Task deleted — ${t.title}`);
+    } catch (e) { ui.toast(e.message, 'error'); }
+  };
+
+  return (
+    <>
+      <PageHead title="Justice Tasks" action={isMoJ && <button className="btn btn-primary btn-sm" onClick={() => setModal({ type: 'create' })}><i className="fa-solid fa-plus" /> New Task</button>} />
+      <div className="chips">
+        {filters.map(([k, l]) => <button key={k} className={`chip ${f === k ? 'on' : ''}`} onClick={() => setF(k)}>{l.toUpperCase()}</button>)}
+      </div>
+      {list.length === 0 ? <div className="card"><Empty icon="fa-scale-balanced" text="No tasks from the Ministry of Justice" /></div> : (
+        <div className="task-grid">
+          {list.map((t) => {
+            const st = taskState(t, now);
+            const bd = STATE_BADGE[st] || STATE_BADGE.open;
+            const canFinish = isCmd && !isMoJ && (st === 'open' || (st === 'rejected' && (t.endsAt || 0) > now));
+            return (
+              <div key={t.id} className="card task">
+                <div className="item" style={{ gap: 12 }}>
+                  <div className="item-top">
+                    <h3 dir="auto">{t.title}</h3>
+                    <span className={`badge ${bd[0]}`}>{bd[1]}</span>
+                  </div>
+                  <p className="body" dir="auto">{t.details}</p>
+                  <div className="task-meta">
+                    <span className="badge b-cyan"><i className="fa-solid fa-coins" /> {money(t.reward)}</span>
+                    <span className="badge b-violet"><i className="fa-solid fa-hourglass-half" /> {t.duration} {t.durationUnit}</span>
+                    <span className={`badge ${st === 'expired' ? 'b-grey' : 'b-amber'}`}><i className="fa-solid fa-clock" /> {timeLeft((t.endsAt || 0) - now)}</span>
+                  </div>
+                  <div className="dim" style={{ fontSize: '.72rem' }}>Issued {fmtDate(tsMs(t.createdAt))} · Ends {fmtDate(t.endsAt)}</div>
+
+                  {st === 'submitted' && (
+                    <div className="banner amber">
+                      <i className="fa-solid fa-hourglass-half" />
+                      <div><div dir="auto">تم تسليم المهمة لوزارة العدل وستتم مراجعتها</div><small>By {t.completedBy} · {fmtDate(t.completedAt)}</small></div>
+                    </div>
+                  )}
+                  {st === 'approved' && (
+                    <div className="banner green">
+                      <i className="fa-solid fa-circle-check" />
+                      <div>
+                        <div dir="auto">وافقت وزارة العدل على تسليم المهمة</div>
+                        <small>{t.rewardPaid ? `Reward delivered to ${t.completedBy} · ${fmtDate(t.rewardPaidAt)}` : 'Reward pending delivery'}</small>
+                        {t.reviewNote && <small dir="auto" style={{ display: 'block' }}>{t.reviewNote}</small>}
+                      </div>
+                    </div>
+                  )}
+                  {st === 'rejected' && (
+                    <div className="banner red">
+                      <i className="fa-solid fa-circle-xmark" />
+                      <div>
+                        <div dir="auto">رفضت وزارة العدل تسليم المهمة</div>
+                        {t.reviewNote && <small dir="auto" style={{ display: 'block' }}>{t.reviewNote}</small>}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="item-foot">
+                    <button className="btn btn-outline btn-sm" onClick={() => setModal({ type: 'auth', task: t })}><i className="fa-solid fa-file-shield" /> Authorization</button>
+                    <div className="task-actions">
+                      {canFinish && <button className="btn btn-primary btn-sm" onClick={() => setModal({ type: 'finish', task: t })}><i className="fa-solid fa-flag-checkered" /> Finish Task</button>}
+                      {isMoJ && st === 'submitted' && <button className="btn btn-primary btn-sm" onClick={() => setModal({ type: 'review', task: t })}><i className="fa-solid fa-gavel" /> Review</button>}
+                      {isMoJ && st === 'approved' && !t.rewardPaid && <button className="btn btn-primary btn-sm" onClick={() => pay(t)}><i className="fa-solid fa-hand-holding-dollar" /> Deliver Reward</button>}
+                      {isMoJ && <button className="icon-btn red" onClick={() => del(t)}><i className="fa-solid fa-trash" /></button>}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {modal && modal.type === 'create' && <TaskCreateModal user={user} onClose={closeModal} log={log} />}
+      {modal && modal.type === 'auth' && <AuthViewer task={modal.task} onClose={closeModal} />}
+      {modal && modal.type === 'finish' && (
+        <div className="modal-backdrop" onClick={(e) => e.target === e.currentTarget && closeModal()}>
+          <div className="modal" style={{ maxWidth: 400 }}>
+            <div className="modal-head"><h3>Finish Task</h3></div>
+            <div className="modal-body"><p dir="auto" style={{ lineHeight: 1.7 }}>سيتم تسليم «{modal.task.title}» لوزارة العدل للمراجعة. تأكد أن المهمة انتهت فعلاً.</p></div>
+            <div className="modal-foot">
+              <button className="btn btn-primary" onClick={() => finish(modal.task)}><i className="fa-solid fa-flag-checkered" /> Submit</button>
+              <button className="btn btn-outline" onClick={closeModal}>Cancel</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {modal && modal.type === 'review' && (
+        <div className="modal-backdrop" onClick={(e) => e.target === e.currentTarget && closeModal()}>
+          <div className="modal">
+            <div className="modal-head"><h3>Review Submission</h3><button className="icon-btn" onClick={closeModal}><i className="fa-solid fa-xmark" /></button></div>
+            <div className="modal-body">
+              <div>
+                <div dir="auto" style={{ fontWeight: 600 }}>{modal.task.title}</div>
+                <div className="dim" style={{ fontSize: '.78rem', marginTop: 4 }}>Submitted by {modal.task.completedBy} ({modal.task.completedByRank}) · {fmtDate(modal.task.completedAt)}</div>
+              </div>
+              <Field label="Note (optional)"><textarea className="input" dir="auto" style={{ height: 80 }} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Review note…" /></Field>
+            </div>
+            <div className="modal-foot">
+              <button className="btn btn-primary" onClick={() => review(modal.task, true)}><i className="fa-solid fa-check" /> Approve</button>
+              <button className="btn btn-danger" onClick={() => review(modal.task, false)}><i className="fa-solid fa-xmark" /> Reject</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};
+
+const TaskReportPage = ({ tasks }) => {
+  const now = useNow();
+  const by = (s) => tasks.filter((t) => taskState(t, now) === s);
+  const open = by('open'), pending = by('submitted'), approved = by('approved'), rejected = by('rejected'), expired = by('expired');
+  const finished = tasks.filter((t) => t.completedBy);
+  const paid = approved.filter((t) => t.rewardPaid);
+  const unpaid = approved.filter((t) => !t.rewardPaid);
+  const sum = (rows) => rows.reduce((a, t) => a + (Number(t.reward) || 0), 0);
+  const done = pending.length + approved.length;
+  const pct = tasks.length ? Math.round((done / tasks.length) * 100) : 0;
+
+  const stats = [
+    { label: 'Total Tasks', val: tasks.length, icon: 'fa-list-check', c: 'var(--cyan)' },
+    { label: 'Open', val: open.length, icon: 'fa-folder-open', c: 'var(--violet)' },
+    { label: 'Under Review', val: pending.length, icon: 'fa-hourglass-half', c: 'var(--amber)' },
+    { label: 'Approved', val: approved.length, icon: 'fa-circle-check', c: 'var(--green)' },
+    { label: 'Rejected', val: rejected.length, icon: 'fa-circle-xmark', c: 'var(--red)' },
+    { label: 'Expired', val: expired.length, icon: 'fa-clock', c: 'var(--dim)' }
+  ];
+
+  const agents = Object.values(finished.reduce((m, t) => {
+    const k = t.completedById || t.completedBy;
+    const a = m[k] || (m[k] = { name: t.completedBy, rank: t.completedByRank, total: 0, approved: 0, pending: 0, rejected: 0, earned: 0 });
+    a.total++;
+    if (t.status === 'approved') { a.approved++; if (t.rewardPaid) a.earned += Number(t.reward) || 0; }
+    if (t.status === 'submitted') a.pending++;
+    if (t.status === 'rejected') a.rejected++;
+    return m;
+  }, {})).sort((a, b) => b.approved - a.approved || b.total - a.total);
+
+  const outcome = (t) => {
+    const st = taskState(t, now);
+    if (st === 'submitted') return ['b-amber', 'WAITING FOR REVIEW'];
+    if (st === 'approved') return t.rewardPaid ? ['b-closed', 'APPROVED · PAID'] : ['b-closed', 'APPROVED · UNPAID'];
+    return ['b-open', 'REJECTED'];
+  };
+
+  return (
+    <>
+      <PageHead title="Tasks Report" />
+      <div className="stat-grid">
+        {stats.map((s) => (
+          <div key={s.label} className="card accent stat" style={{ '--c': s.c }}>
+            <div className="val">{s.val}</div>
+            <div className="lbl">{s.label}</div>
+            <i className={`fa-solid ${s.icon} ghost`} />
+          </div>
+        ))}
+      </div>
+      <div className="card pad">
+        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
+          <span className="mono" style={{ fontSize: '.66rem', letterSpacing: '.18em', color: 'var(--muted)' }}>SUBMITTED TO MINISTRY</span>
+          <span className="mono" style={{ color: 'var(--cyan)', fontWeight: 700 }}>{pct}%</span>
+        </div>
+        <div className="progress"><div style={{ width: `${pct}%` }} /></div>
+        <p style={{ fontSize: '.8rem', color: 'var(--dim)', marginTop: 12 }}>{done} of {tasks.length} tasks delivered · rewards paid {money(sum(paid))} · awaiting delivery {money(sum(unpaid))}</p>
+      </div>
+
+      <div className="page-head"><h1 style={{ '--c': 'var(--muted)', fontSize: '.9rem' }}>By Agent</h1></div>
+      <div className="card row-sep">
+        {agents.length === 0 ? <Empty icon="fa-user-slash" text="No submissions yet" /> : agents.map((a) => (
+          <div key={a.name} className="person">
+            <Avatar name={a.name} />
+            <div className="info">
+              <div className="nm" dir="auto">{a.name}</div>
+              <div className="sb dim">{a.rank} · {a.total} submitted · {a.approved} approved · {a.pending} pending · {a.rejected} rejected</div>
+            </div>
+            <span className="badge b-cyan">{money(a.earned)}</span>
+          </div>
+        ))}
+      </div>
+
+      <div className="page-head"><h1 style={{ '--c': 'var(--muted)', fontSize: '.9rem' }}>Submissions</h1></div>
+      <div className="card row-sep">
+        {finished.length === 0 ? <Empty icon="fa-clipboard-check" text="No submissions yet" /> : sortNew(finished).sort((a, b) => (b.completedAt || 0) - (a.completedAt || 0)).map((t) => {
+          const o = outcome(t);
+          return (
+            <div key={t.id} className="item" style={{ gap: 6 }}>
+              <div className="item-top">
+                <h3 dir="auto">{t.title}</h3>
+                <span className={`badge ${o[0]}`}>{o[1]}</span>
+              </div>
+              <div className="dim" style={{ fontSize: '.78rem', lineHeight: 1.7 }}>
+                <span dir="auto">{t.completedBy}</span> · {fmtDate(t.completedAt)} · {money(t.reward)}
+                {t.reviewedBy && <> · Reviewed by <span dir="auto">{t.reviewedBy}</span> {fmtDate(t.reviewedAt)}</>}
+              </div>
+              {t.reviewNote && <p className="body" dir="auto">{t.reviewNote}</p>}
+            </div>
+          );
+        })}
       </div>
     </>
   );
