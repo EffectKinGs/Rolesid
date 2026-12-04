@@ -16,6 +16,13 @@ window.FTD_CONFIG = {
     rank: 'Director'
   },
 
+  MOJ: {
+    email: 'moj@ftd.gov',
+    passHash: 'dc0c82a81289488d77b3ec09a858e6389074c160865182079a7b04d877cc0b0a',
+    name: '𝗠𝗶𝗻𝗶𝘀𝘁𝗲𝗿 𝗼𝗳 𝗝𝘂𝘀𝘁𝗶𝗰𝗲',
+    rank: 'Minister of Justice'
+  },
+
   /* ---------- الرتب (من الأعلى للأدنى) ---------- */
   RANKS: [
     'Director',
@@ -49,7 +56,9 @@ window.FTD_CONFIG = {
     markers: 'police_markers',
     nodes: 'police_nodes',
     links: 'police_links',
-    logs: 'police_logs'
+    logs: 'police_logs',
+    tasks: 'police_tasks',
+    taskfiles: 'police_taskfiles'
   },
 
   /* ---------- Firebase (استبدل القيم بمشروعك) ----------
