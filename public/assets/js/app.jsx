@@ -1352,6 +1352,7 @@ const TasksPage = ({ user, isCmd, isMoJ, tasks, log }) => {
         </div>
       )}
 
+      {modal && ReactDOM.createPortal(<>
       {modal && modal.type === 'create' && <TaskCreateModal user={user} onClose={closeModal} log={log} />}
       {modal && modal.type === 'auth' && <AuthViewer task={modal.task} onClose={closeModal} />}
       {modal && modal.type === 'finish' && (
@@ -1384,6 +1385,7 @@ const TasksPage = ({ user, isCmd, isMoJ, tasks, log }) => {
           </div>
         </div>
       )}
+      </>, document.body)}
     </>
   );
 };
