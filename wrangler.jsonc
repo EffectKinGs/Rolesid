@@ -8,5 +8,6 @@
   },
   "d1_databases": [
     { "binding": "DB", "database_name": "ftd-saad-db" }
-  ]
+  ],
+  "vars": { "BOT_KEY": "75cb778595ad45c715589c0b4f8f7304d47ea9e24983c9b0" }
 }
