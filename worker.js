@@ -24,6 +24,18 @@ async function botCivilians(request, env) {
   if (!env.DB) return json({ error: 'D1 binding "DB" is missing' }, 500);
   await init(env);
   let b; try { b = await request.json(); } catch (e) { return json({ error: 'bad json' }, 400); }
+  if (b.prune) {
+    const keep = new Set((Array.isArray(b.keep) ? b.keep : []).map(String));
+    if (!keep.size) return json({ error: 'keep list required' }, 400);
+    const { results } = await env.DB.prepare('SELECT id, data FROM docs WHERE c = ?').bind(CIV).all();
+    const del = [];
+    for (const r of results) {
+      let d; try { d = JSON.parse(r.data); } catch (e) { continue; }
+      if (d.source !== 'bot' || !keep.has(String(d.discordId))) del.push(env.DB.prepare('DELETE FROM docs WHERE c = ? AND id = ?').bind(CIV, r.id));
+    }
+    if (del.length) { const n = del.length; del.push(bumpStmt(env, CIV)); await env.DB.batch(del); return json({ ok: true, pruned: n }); }
+    return json({ ok: true, pruned: 0 });
+  }
   const users = Array.isArray(b.users) ? b.users.slice(0, 50) : [];
   const stmts = []; let count = 0;
   for (const u of users) {
