@@ -94,7 +94,10 @@ const makeRemote = () => {
   const emit = (c) => (subs[c] || []).forEach((f) => f(cache[c] || []));
   const refresh = async (c) => {
     const rows = await list(c); const sig = JSON.stringify(rows);
-    if (sig !== last[c]) { last[c] = sig; cache[c] = rows; emit(c); }
+    if (sig !== last[c]) {
+      last[c] = sig; cache[c] = rows; emit(c);
+      try { localStorage.setItem('ftdsnap_' + c, sig); } catch (e) {}
+    }
     return rows;
   };
   const post = async (c, body) => {
@@ -112,9 +115,9 @@ const makeRemote = () => {
       if (!r.ok) throw new Error('no versions');
       const v = await r.json();
       cs.forEach((c) => { if (v[c] !== ver[c]) { ver[c] = v[c]; refresh(c).catch(() => {}); } });
-    } catch (e) { cs.forEach((c) => refresh(c).catch(() => {})); }
+    } catch (e) { /* server busy or limit reached: wait for the next tick instead of re-reading everything */ }
   };
-  setInterval(tick, 8000);
+  setInterval(tick, 30000);
   document.addEventListener('visibilitychange', tick);
   window.addEventListener('focus', tick);
   return {
@@ -123,7 +126,10 @@ const makeRemote = () => {
     subscribe(c, cb) {
       (subs[c] = subs[c] || []).push(cb);
       if (cache[c]) cb(cache[c]);
-      refresh(c).then((rows) => { if (!cache[c] || rows.length === 0) cb(rows); }).catch((e) => console.error('[sync]', c, e));
+      refresh(c).then((rows) => { if (!cache[c] || rows.length === 0) cb(rows); }).catch((e) => {
+        console.error('[sync]', c, e);
+        if (!cache[c]) { try { const snap = JSON.parse(localStorage.getItem('ftdsnap_' + c) || 'null'); if (snap) { cache[c] = snap; cb(snap); } } catch (x) {} }
+      });
       return () => { subs[c] = subs[c].filter((f) => f !== cb); };
     },
     async get(c, id) {
