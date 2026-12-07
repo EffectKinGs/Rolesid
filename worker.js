@@ -38,10 +38,19 @@ async function botCivilians(request, env) {
   }
   const users = Array.isArray(b.users) ? b.users.slice(0, 50) : [];
   const stmts = []; let count = 0;
+  const dids = new Set();
+  for (const u of users) { const did = cut(u && u.discordId, 25); if (/^\d{5,25}$/.test(did)) dids.add(did); }
+  // قراءة واحدة للمجموعة بدل مسح كامل لكل يوزر (يوفّر قراءات D1)
+  if (dids.size) {
+    const { results } = await env.DB.prepare('SELECT id, data FROM docs WHERE c = ?').bind(CIV).all();
+    for (const r of results) {
+      let d; try { d = JSON.parse(r.data); } catch (e) { continue; }
+      if (d.source === 'bot' && dids.has(String(d.discordId))) stmts.push(env.DB.prepare('DELETE FROM docs WHERE c = ? AND id = ?').bind(CIV, r.id));
+    }
+  }
   for (const u of users) {
     const did = cut(u && u.discordId, 25);
-    if (!/^\d{5,25}$/.test(did)) continue;
-    stmts.push(env.DB.prepare("DELETE FROM docs WHERE c = ? AND json_extract(data, '$.source') = 'bot' AND json_extract(data, '$.discordId') = ?").bind(CIV, did));
+    if (!dids.has(did)) continue;
     for (const ch of (Array.isArray(u.characters) ? u.characters : []).slice(0, 20)) {
       const sonyId = cut(ch && ch.sonyId, 20);
       const safe = sonyId.replace(/[^a-zA-Z0-9_-]/g, '');
